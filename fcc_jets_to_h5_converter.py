@@ -64,9 +64,10 @@ class FCCConverter:
             "pvz": np.zeros(n_events, dtype=np.float32),
         }
 
-        # --- 2. common/jets (2 jets per event in slots 0 and 1, keeping full p) ---
+        # --- 2. common/jets (2 jets per event in slots 0 and 1, matching ATLAS/CMS schema) ---
         jet_p_val = ak.to_numpy(arrays["jet_p"]).astype(np.float32).reshape(n_events, 2)
         jet_theta_val = ak.to_numpy(arrays["jet_theta"]).astype(np.float32).reshape(n_events, 2)
+        jet_pt_val = (jet_p_val * np.sin(jet_theta_val)).astype(np.float32)
         jet_eta_val = theta_to_eta(jet_theta_val)
         jet_phi_val = ak.to_numpy(arrays["jet_phi"]).astype(np.float32).reshape(n_events, 2)
         jet_mass_val = ak.to_numpy(arrays["jet_mass"]).astype(np.float32).reshape(n_events, 2)
@@ -77,7 +78,7 @@ class FCCConverter:
         ).astype(np.float32).reshape(n_events, 2)
 
         common_jets = {
-            "p": np.zeros((n_events, self.max_objects), dtype=np.float32),
+            "pt": np.zeros((n_events, self.max_objects), dtype=np.float32),
             "eta": np.zeros((n_events, self.max_objects), dtype=np.float32),
             "phi": np.zeros((n_events, self.max_objects), dtype=np.float32),
             "mass": np.zeros((n_events, self.max_objects), dtype=np.float32),
@@ -85,13 +86,13 @@ class FCCConverter:
             "mask": np.zeros((n_events, self.max_objects), dtype=bool),
             "n": np.full(n_events, 2, dtype=np.int32),
         }
-        common_jets["p"][:, :2] = jet_p_val
+        common_jets["pt"][:, :2] = jet_pt_val
         common_jets["eta"][:, :2] = jet_eta_val
         common_jets["phi"][:, :2] = jet_phi_val
         common_jets["mass"][:, :2] = jet_mass_val
         common_jets["n_trk"][:, :2] = jet_n_trk_val
         common_jets["mask"][:, :2] = True
-
+        
 	# --- 3. common/tracks (charged PF candidates from both jets, sorted by descending pT) ---
         is_charged = arrays["pfcand_charge"] != 0
         trk_p = arrays["pfcand_p"][is_charged]
@@ -143,6 +144,12 @@ class FCCConverter:
         ends = np.cumsum(n_const).reshape(n_events, 2)
         starts = ends - n_const.reshape(n_events, 2)
 
+        fcc_p = np.zeros((n_events, self.max_objects), dtype=np.float32)
+        fcc_p[:, :2] = jet_p_val
+
+        fcc_theta = np.zeros((n_events, self.max_objects), dtype=np.float32)
+        fcc_theta[:, :2] = jet_theta_val
+
         # Shape: [n_events, max_objects + 1]
         # Jet 0: [offsets[i, 0] : offsets[i, 1]]
         # Jet 1: [offsets[i, 1] : offsets[i, 2]]
@@ -186,9 +193,11 @@ class FCCConverter:
 
             fcc_grp = f.create_group("fcc")
             fcc_jets = fcc_grp.create_group("jets")
+            fcc_jets.create_dataset("p", data=fcc_p)
+            fcc_jets.create_dataset("theta", data=fcc_theta)
             fcc_jets.create_dataset("labels", data=fcc_labels)
             fcc_jets.create_dataset("constituent_offsets", data=constituent_offsets)
-
+            
             fcc_const = fcc_grp.create_group("constituents")
             fcc_const.create_dataset("features", data=flat_features)
 
@@ -215,10 +224,11 @@ class FCCConverter:
                     "tracks": list(common_tracks.keys()),
                 },
                 "fcc": {
-                    "jets": ["labels", "constituent_offsets"],
+                    "jets": ["p", "theta", "labels", "constituent_offsets"],
                     "constituents": ["features"],
                 },
             }
+
             meta.attrs["schema_json"] = json.dumps(schema)
 
 
