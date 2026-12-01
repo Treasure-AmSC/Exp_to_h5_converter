@@ -58,7 +58,14 @@ class FCCConverter:
             ]
             arrays = tree.arrays(LABEL_BRANCHES + jet_branches + PFCAND_FEATURES, library="ak")
 
-        # Pair jets by 2 (exclusive 2-jet clustering -> 2 entries per event)
+        # Pair jets by 2 (exclusive 2-jet clustering -> 2 entries per event).
+        # Note: the two jets from each collision must be written consecutively,
+        # since the input ntuple has no event ID and pairing relies on row order.
+        if len(arrays) % 2 != 0:
+            raise ValueError(
+                f"Expected an even number of jet rows (2 consecutive jets per event), "
+                f"but got {len(arrays)}."
+            )
         n_events = len(arrays) // 2
         arrays = arrays[: 2 * n_events]
 
