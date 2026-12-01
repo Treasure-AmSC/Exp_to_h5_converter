@@ -1,3 +1,11 @@
+"""Converter for flat FCC jet-tagging ROOT ntuples to Treasure HDF5 format.
+
+Assumes exclusive 2-jet clustering where each collision produces exactly two
+consecutive jet rows in the input tree. Since the ntuple has no event ID,
+consecutive jet pairs (2i, 2i+1) are grouped together to reconstruct each
+event and ensure both jets belong to the same collision.
+"""
+
 import argparse
 import json
 import h5py
