@@ -92,7 +92,7 @@ class FCCConverter:
         common_jets["n_trk"][:, :2] = jet_n_trk_val
         common_jets["mask"][:, :2] = True
 
-        # --- 3. common/tracks (charged PF candidates from both jets in the event) ---
+	# --- 3. common/tracks (charged PF candidates from both jets, sorted by descending pT) ---
         is_charged = arrays["pfcand_charge"] != 0
         trk_p = arrays["pfcand_p"][is_charged]
         trk_theta = arrays["pfcand_theta"][is_charged]
@@ -103,23 +103,35 @@ class FCCConverter:
         trk_d0 = arrays["pfcand_dxy"][is_charged]
         trk_z0 = arrays["pfcand_dz"][is_charged]
 
-        def pair_and_pad_tracks(ak_arr):
-            paired = ak.concatenate([ak_arr[0::2], ak_arr[1::2]], axis=1)
-            padded = ak.pad_none(paired, self.max_tracks, axis=1, clip=True)
+        # 1. Pair tracks from jet 0 and jet 1
+        paired_pt = ak.concatenate([trk_pt[0::2], trk_pt[1::2]], axis=1)
+        paired_eta = ak.concatenate([trk_eta[0::2], trk_eta[1::2]], axis=1)
+        paired_phi = ak.concatenate([trk_phi[0::2], trk_phi[1::2]], axis=1)
+        paired_d0 = ak.concatenate([trk_d0[0::2], trk_d0[1::2]], axis=1)
+        paired_z0 = ak.concatenate([trk_z0[0::2], trk_z0[1::2]], axis=1)
+
+        # 2. Sort by descending pT across both jets
+        sort_idx = ak.argsort(paired_pt, axis=1, ascending=False)
+
+        def sort_and_pad_tracks(paired_arr):
+            sorted_arr = paired_arr[sort_idx]
+            padded = ak.pad_none(sorted_arr, self.max_tracks, axis=1, clip=True)
             return ak.to_numpy(ak.fill_none(padded, 0.0)).astype(np.float32)
 
-        paired_trk_pt = ak.concatenate([trk_pt[0::2], trk_pt[1::2]], axis=1)
-        trk_counts = ak.to_numpy(ak.num(paired_trk_pt, axis=1)).astype(np.int32)
-        trk_mask = np.arange(self.max_tracks)[None, :] < np.minimum(trk_counts, self.max_tracks)[:, None]
+        # 3. Compute mask, stored count (n), and original multiplicity (n_total)
+        trk_counts_total = ak.to_numpy(ak.num(paired_pt, axis=1)).astype(np.int32)
+        trk_mask = np.arange(self.max_tracks)[None, :] < np.minimum(trk_counts_total, self.max_tracks)[:, None]
+        trk_n_stored = trk_mask.sum(axis=1).astype(np.int32)
 
         common_tracks = {
-            "pt": pair_and_pad_tracks(trk_pt),
-            "eta": pair_and_pad_tracks(trk_eta),
-            "phi": pair_and_pad_tracks(trk_phi),
-            "d0": pair_and_pad_tracks(trk_d0),
-            "z0": pair_and_pad_tracks(trk_z0),
+            "pt": sort_and_pad_tracks(paired_pt),
+            "eta": sort_and_pad_tracks(paired_eta),
+            "phi": sort_and_pad_tracks(paired_phi),
+            "d0": sort_and_pad_tracks(paired_d0),
+            "z0": sort_and_pad_tracks(paired_z0),
             "mask": trk_mask,
-            "n": trk_counts,
+            "n": trk_n_stored,
+            "n_total": trk_counts_total,
         }
 
         # --- 4. fcc/jets (labels + constituent_offsets for jet 0 and jet 1) ---
