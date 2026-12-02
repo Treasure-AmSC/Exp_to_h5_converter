@@ -40,6 +40,9 @@ def theta_to_eta(theta):
     theta_clipped = np.clip(theta, 1e-7, np.pi - 1e-7)
     return -np.log(np.tan(theta_clipped / 2.0))
 
+def wrap_phi(phi):
+    return ((phi + np.pi) % (2.0 * np.pi)) - np.pi
+
 
 class FCCConverter:
     def __init__(self, input_file, tree_name="tree", max_objects=20, max_tracks=50, experiment_id=2):
@@ -84,7 +87,9 @@ class FCCConverter:
         jet_theta_val = ak.to_numpy(arrays["jet_theta"]).astype(np.float32).reshape(n_events, 2)
         jet_pt_val = (jet_p_val * np.sin(jet_theta_val)).astype(np.float32)
         jet_eta_val = theta_to_eta(jet_theta_val)
-        jet_phi_val = ak.to_numpy(arrays["jet_phi"]).astype(np.float32).reshape(n_events, 2)
+        jet_phi_val = wrap_phi(
+            ak.to_numpy(arrays["jet_phi"]).astype(np.float64)
+        ).astype(np.float32).reshape(n_events, 2)
         jet_mass_val = ak.to_numpy(arrays["jet_mass"]).astype(np.float32).reshape(n_events, 2)
         jet_n_trk_val = (
             ak.to_numpy(arrays["jet_nchad"])
