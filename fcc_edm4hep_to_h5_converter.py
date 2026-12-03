@@ -81,9 +81,13 @@ class FCCEDM4hepConverter:
             available = set(tree.keys(recursive=True))
 
             # Detect TrackerHits energy branch capitalization across EDM4hep versions
-            trk_hit_e_branch = (
-                "TrackerHits.eDep" if "TrackerHits.eDep" in available else "TrackerHits.EDep"
+            trk_keys = set(tree["TrackerHits"].keys()) if "TrackerHits" in tree else set()
+            trk_hit_e_branch = next(
+                (k for k in ("TrackerHits.eDep", "TrackerHits.edep", "TrackerHits.EDep") if k in trk_keys),
+                None,
             )
+            if include_tracker_hits and trk_hit_e_branch is None:
+                raise KeyError(f"Could not find TrackerHits energy branch in: {sorted(trk_keys)}")
 
             branches = [
                 # ReconstructedParticles & lepton/photon relation indices
