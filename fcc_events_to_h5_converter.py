@@ -91,6 +91,11 @@ class FCCEventConverter:
         jet_mask = np.arange(self.max_objects)[None, :] < np.minimum(jet_counts_total, self.max_objects)[:, None]
         jet_n_stored = jet_mask.sum(axis=1).astype(np.int32)
 
+        # Verify event_njet matches len(jet_p) per event
+        event_njet = ak.to_numpy(arrays["event_njet"]).astype(np.int32)
+        if not np.array_equal(jet_counts_total, event_njet):
+            raise ValueError("Mismatch between event_njet and len(jet_p) in at least one event.")
+
         common_jets = {
             "pt": self._pad_jagged(jet_pt, self.max_objects, np.float32),
             "eta": self._pad_jagged(jet_eta, self.max_objects, np.float32),
@@ -106,25 +111,33 @@ class FCCEventConverter:
         fcc_e = self._pad_jagged(jet_e, self.max_objects, np.float32)
 
         # --- 3. Constituents: handle both doubly-jagged [evt, jet, const] and flat [evt, const] ---
+        if np.any(jet_counts_total > self.max_objects):
+            raise ValueError(
+                f"Event has {int(jet_counts_total.max())} jets (> max_objects={self.max_objects}); "
+                f"increase --max_objects to avoid dropping jets or misaligning constituent offsets."
+            )
+
         is_doubly_jagged = arrays["pfcand_e"].ndim == 3
 
         if is_doubly_jagged:
-            # Clip to max_objects jets per event, then flatten jet axis for event-level tracks
-            n_const_per_jet = ak.num(arrays["pfcand_e"][:, : self.max_objects], axis=2)
+            n_const_per_jet = ak.num(arrays["pfcand_e"], axis=2)
+            for feat in PFCAND_FEATURES:
+                if not ak.all(ak.num(arrays[feat], axis=1) == jet_counts_total):
+                    raise ValueError(f"Branch '{feat}' jet count does not match event_njet.")
+                if not ak.all(ak.num(arrays[feat], axis=2) == n_const_per_jet):
+                    raise ValueError(f"Branch '{feat}' constituent count per jet does not match 'pfcand_e'.")
+
             counts_2d = self._pad_jagged(n_const_per_jet, self.max_objects, np.int64, fill_value=0)
-            pfcand_event = {f: ak.flatten(arrays[f][:, : self.max_objects], axis=2) for f in PFCAND_FEATURES}
+            pfcand_event = {f: ak.flatten(arrays[f], axis=2) for f in PFCAND_FEATURES}
         else:
-            # Flat per event: use jet_nconst to slice constituents per jet
-            if np.any(jet_counts_total > self.max_objects):
-                raise ValueError(
-                    f"Event has {int(jet_counts_total.max())} jets (> max_objects={self.max_objects}); "
-                    f"increase --max_objects to avoid misaligned flat constituent offsets."
-                )
+            const_per_evt = ak.to_numpy(ak.num(arrays["pfcand_e"], axis=1)).astype(np.int64)
+            for feat in PFCAND_FEATURES:
+                if not np.array_equal(ak.to_numpy(ak.num(arrays[feat], axis=1)), const_per_evt):
+                    raise ValueError(f"Branch '{feat}' constituent count per event does not match 'pfcand_e'.")
+
             counts_2d = self._pad_jagged(arrays["jet_nconst"], self.max_objects, np.int64, fill_value=0)
             pfcand_event = {f: arrays[f] for f in PFCAND_FEATURES}
 
-            # Verify jet_nconst sums match pfcand array length per event
-            const_per_evt = ak.to_numpy(ak.num(pfcand_event["pfcand_e"], axis=1)).astype(np.int64)
             if not np.array_equal(counts_2d.sum(axis=1), const_per_evt):
                 raise ValueError("Mismatch between sum(jet_nconst) and len(pfcand_e) in at least one event.")
 
