@@ -241,12 +241,34 @@ class FCCEventConverter:
             meta.attrs["units_d0_z0"] = "mm"
             meta.attrs["constituent_feature_names"] = json.dumps(PFCAND_FEATURES)
 
+            common_schema = {
+                "event": list(common_event.keys()),
+                "jets": list(common_jets.keys()),
+                "tracks": list(common_tracks.keys()),
+            }
+
+            if pad_missing_common:
+                for obj_name, fields in [
+                    ("electrons", ["pt", "eta", "phi", "charge", "trk_iso03"]),
+                    ("muons", ["pt", "eta", "phi", "charge", "trk_iso03"]),
+                    ("taus", ["pt", "eta", "phi", "charge"]),
+                    ("photons", ["pt", "eta", "phi", "trk_iso03"]),
+                ]:
+                    g = common_grp.create_group(obj_name)
+                    for fld in fields:
+                        g.create_dataset(fld, data=np.zeros((n_events, self.max_objects), dtype=np.float32), **comp)
+                    g.create_dataset("mask", data=np.zeros((n_events, self.max_objects), dtype=bool), **comp)
+                    g.create_dataset("n", data=np.zeros(n_events, dtype=np.int32), **comp)
+                    common_schema[obj_name] = fields + ["mask", "n"]
+
+                met_fields = ["pt", "phi", "sumet"]
+                met_g = common_grp.create_group("met")
+                for fld in met_fields:
+                    met_g.create_dataset(fld, data=np.zeros(n_events, dtype=np.float32), **comp)
+                common_schema["met"] = met_fields
+
             schema = {
-                "common": {
-                    "event": list(common_event.keys()),
-                    "jets": list(common_jets.keys()),
-                    "tracks": list(common_tracks.keys()),
-                },
+                "common": common_schema,
                 "fcc": {
                     "event": list(fcc_event.keys()),
                     "jets": ["p", "theta", "e", "constituent_offsets"],
