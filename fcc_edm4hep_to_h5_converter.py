@@ -99,6 +99,7 @@ class FCCEDM4hepConverter:
                 # Jets & MET
                 "Jet.momentum.x", "Jet.momentum.y", "Jet.momentum.z",
                 "Jet.energy", "Jet.mass",
+                "Jet.particles_begin", "Jet.particles_end", "Jet#2.index",
                 "MissingET.momentum.x", "MissingET.momentum.y", "MissingET.energy",
                 # Tracks & B-field
                 "magFieldBz",
@@ -152,6 +153,18 @@ class FCCEDM4hepConverter:
         j_sort = ak.argsort(j_pt, axis=1, ascending=False)
         j_counts = ak.to_numpy(ak.num(j_pt, axis=1)).astype(np.int32)
         j_mask = np.arange(self.max_objects)[None, :] < np.minimum(j_counts, self.max_objects)[:, None]
+
+        # Count charged constituents per jet via Jet -> Jet#2.index -> ReconstructedParticles.charge
+        pfo_is_charged = arrays["ReconstructedParticles.charge"] != 0
+        jet_const_charged = pfo_is_charged[arrays["Jet#2.index"]]
+        j_starts = arrays["Jet.particles_begin"]
+        j_ends = arrays["Jet.particles_end"]
+        j_n_trk = ak.Array(
+            [
+                [int(ak.sum(ev_c[s:e])) for s, e in zip(ev_s, ev_e)]
+                for ev_c, ev_s, ev_e in zip(jet_const_charged, j_starts, j_ends)
+            ]
+        )
 
         common_jets = {
             "pt": self._pad(j_pt[j_sort], self.max_objects),
