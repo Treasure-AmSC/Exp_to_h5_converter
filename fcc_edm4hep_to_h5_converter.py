@@ -63,7 +63,9 @@ class FCCEDM4hepConverter:
         if include_charge:
             charge = rp["ReconstructedParticles.charge"][indices]
             out["charge"] = self._pad(charge[sort_idx], self.max_objects)
-        return out
+
+        pfo_idx = self._pad(indices[sort_idx], self.max_objects, dtype=np.int32, fill_value=-1)
+        return out, pfo_idx
 
     def _flatten_with_offsets(self, cols_dict, feature_names):
         """Flattens jagged per-event branches into [total_items, N_feat] + [n_events + 1] offsets."""
@@ -134,9 +136,15 @@ class FCCEDM4hepConverter:
         }
 
         # --- 2. common/{electrons, muons, photons, taus} ---
-        common_electrons = self._build_collection_from_indices(arrays, arrays["Electron#0.index"], include_charge=True)
-        common_muons = self._build_collection_from_indices(arrays, arrays["Muon#0.index"], include_charge=True)
-        common_photons = self._build_collection_from_indices(arrays, arrays["Photon#0.index"], include_charge=False)
+        common_electrons, el_pfo_idx = self._build_collection_from_indices(
+            arrays, arrays["Electron#0.index"], include_charge=True
+        )
+        common_muons, mu_pfo_idx = self._build_collection_from_indices(
+            arrays, arrays["Muon#0.index"], include_charge=True
+        )
+        common_photons, ph_pfo_idx = self._build_collection_from_indices(
+            arrays, arrays["Photon#0.index"], include_charge=False
+        )
         common_taus = {
             "pt": np.zeros((n_events, self.max_objects), dtype=np.float32),
             "eta": np.zeros((n_events, self.max_objects), dtype=np.float32),
@@ -154,17 +162,44 @@ class FCCEDM4hepConverter:
         j_counts = ak.to_numpy(ak.num(j_pt, axis=1)).astype(np.int32)
         j_mask = np.arange(self.max_objects)[None, :] < np.minimum(j_counts, self.max_objects)[:, None]
 
-        # Count charged constituents per jet via Jet -> Jet#2.index -> ReconstructedParticles.charge
+        # Extract per-jet constituent PFO indices (Jet -> Jet#2.index) in pT-sorted jet order
         pfo_is_charged = arrays["ReconstructedParticles.charge"] != 0
-        jet_const_charged = pfo_is_charged[arrays["Jet#2.index"]]
+        jet_idx_flat = arrays["Jet#2.index"]
         j_starts = arrays["Jet.particles_begin"]
         j_ends = arrays["Jet.particles_end"]
-        j_n_trk = ak.Array(
-            [
-                [int(ak.sum(ev_c[s:e])) for s, e in zip(ev_s, ev_e)]
-                for ev_c, ev_s, ev_e in zip(jet_const_charged, j_starts, j_ends)
-            ]
+
+        j_n_trk_list = []
+        sorted_j_sort = ak.to_list(j_sort)
+        flat_constituent_pfo_idx = []
+        counts_2d = np.zeros((n_events, self.max_objects), dtype=np.int64)
+
+        for ev_i, (ev_c, ev_idx, ev_s, ev_e, ev_order) in enumerate(
+            zip(pfo_is_charged, jet_idx_flat, j_starts, j_ends, sorted_j_sort)
+        ):
+            ev_s_list = ak.to_list(ev_s)
+            ev_e_list = ak.to_list(ev_e)
+            # Count charged tracks for all jets before padding
+            j_n_trk_list.append(
+                [int(ak.sum(ev_c[ev_idx[s:e]])) for s, e in zip(ev_s_list, ev_e_list)]
+            )
+            # Store constituent PFO indices in pT-sorted order up to max_objects
+            for slot, orig_j in enumerate(ev_order[: self.max_objects]):
+                c_indices = ak.to_numpy(ev_idx[ev_s_list[orig_j] : ev_e_list[orig_j]]).astype(np.int32)
+                flat_constituent_pfo_idx.append(c_indices)
+                counts_2d[ev_i, slot] = len(c_indices)
+
+        j_n_trk = ak.Array(j_n_trk_list)
+        constituent_pfo_idx = (
+            np.concatenate(flat_constituent_pfo_idx)
+            if flat_constituent_pfo_idx
+            else np.empty(0, dtype=np.int32)
         )
+
+        ends_2d = np.cumsum(counts_2d.reshape(-1)).reshape(n_events, self.max_objects)
+        jet_const_offsets = np.zeros((n_events, self.max_objects + 1), dtype=np.int64)
+        jet_const_offsets[:, 1:] = ends_2d
+        if n_events > 1:
+            jet_const_offsets[1:, 0] = ends_2d[:-1, -1]
 
         common_jets = {
             "pt": self._pad(j_pt[j_sort], self.max_objects),
@@ -179,6 +214,8 @@ class FCCEDM4hepConverter:
             "p": self._pad(j_p[j_sort], self.max_objects),
             "theta": self._pad(j_theta[j_sort], self.max_objects),
             "e": self._pad(arrays["Jet.energy"][j_sort], self.max_objects),
+            "constituent_pfo_idx": constituent_pfo_idx,
+            "constituent_offsets": jet_const_offsets,
         }
 
         # --- 4. common/met ---
@@ -217,7 +254,12 @@ class FCCEDM4hepConverter:
         }
 
         # --- 6. Flattened hit & PFO collections for tokenizers ---
-        fcc_groups = {"jets": fcc_jets}
+        fcc_groups = {
+            "jets": fcc_jets,
+            "electrons": {"pfo_idx": el_pfo_idx},
+            "muons": {"pfo_idx": mu_pfo_idx},
+            "photons": {"pfo_idx": ph_pfo_idx},
+        }
         feature_meta = {}
 
         if include_pfos:
