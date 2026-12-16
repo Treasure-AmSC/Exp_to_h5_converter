@@ -236,31 +236,39 @@ class FCCEDM4hepConverter:
             feature_meta["pfo_feature_names"] = json.dumps(pfo_names)
 
         if include_tracker_hits:
-            th_names = ["x", "y", "z", "eDep", "time", "cellID"]
+            th_names = ["x", "y", "z", "eDep", "time"]
             th_cols = {
                 "x": arrays["TrackerHits.position.x"],
                 "y": arrays["TrackerHits.position.y"],
                 "z": arrays["TrackerHits.position.z"],
                 "eDep": arrays[trk_hit_e_branch],
                 "time": arrays["TrackerHits.time"],
-                "cellID": arrays["TrackerHits.cellID"],
             }
             th_feat, th_off = self._flatten_with_offsets(th_cols, th_names)
-            fcc_groups["tracker_hits"] = {"features": th_feat, "offsets": th_off}
+            th_cell_id = ak.to_numpy(ak.flatten(arrays["TrackerHits.cellID"])).astype(np.uint64)
+            fcc_groups["tracker_hits"] = {
+                "features": th_feat,
+                "cellID": th_cell_id,
+                "offsets": th_off,
+            }
             feature_meta["tracker_hit_feature_names"] = json.dumps(th_names)
 
         if include_calo_hits:
-            ch_names = ["x", "y", "z", "energy", "time", "cellID"]
+            ch_names = ["x", "y", "z", "energy", "time"]
             ch_cols = {
                 "x": arrays["CalorimeterHits.position.x"],
                 "y": arrays["CalorimeterHits.position.y"],
                 "z": arrays["CalorimeterHits.position.z"],
                 "energy": arrays["CalorimeterHits.energy"],
                 "time": arrays["CalorimeterHits.time"],
-                "cellID": arrays["CalorimeterHits.cellID"],
             }
             ch_feat, ch_off = self._flatten_with_offsets(ch_cols, ch_names)
-            fcc_groups["calo_hits"] = {"features": ch_feat, "offsets": ch_off}
+            ch_cell_id = ak.to_numpy(ak.flatten(arrays["CalorimeterHits.cellID"])).astype(np.uint64)
+            fcc_groups["calo_hits"] = {
+                "features": ch_feat,
+                "cellID": ch_cell_id,
+                "offsets": ch_off,
+            }
             feature_meta["calo_hit_feature_names"] = json.dumps(ch_names)
 
         # --- 7. Write HDF5 ---
