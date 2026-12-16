@@ -171,7 +171,7 @@ class FCCEDM4hepConverter:
             "eta": self._pad(j_eta[j_sort], self.max_objects),
             "phi": self._pad(j_phi[j_sort], self.max_objects),
             "mass": self._pad(arrays["Jet.mass"][j_sort], self.max_objects),
-            "n_trk": np.zeros((n_events, self.max_objects), dtype=np.float32),
+            "n_trk": self._pad(j_n_trk[j_sort], self.max_objects),
             "mask": j_mask,
             "n": j_mask.sum(axis=1).astype(np.int32),
         }
