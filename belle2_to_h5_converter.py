@@ -84,18 +84,19 @@ Input format
 ------------
   ROOT ntuples from basf2 reconstruction. The tree is auto-detected per file 
   when unambiguous; --tree overrides. Framework columns (__production__, 
-  __experiment__, __eventType__, __weight__) become sample provenance metadata 
-  and common/event/genweight.
+  __experiment__, __eventType__) become sample provenance metadata. The 
+  event weight /common/event/genweight comes from the generatorEventWeight 
+  variable (MC-only), falling back to 1.0 when the branch is absent.
 
 Metadata (/metadata attrs)
 --------------------------
   converter_version, converter_changelog, experiment, experiment_id (3),
   is_mc, n_events, input_file, n_input_files, input_files_json, slot
   budgets, has_truth + truth_groups, written_genweight_sum/_sum2,
-  production_tag and sample lookup fields (collision_system, sqrt_s_tev,
-  dsid, process, generator, cross_section_pb) from the built-in table or
-  --sample-table, unit declarations, and schema_json generated from the
-  datasets actually written.
+  n_generated + normalization_note, production_tag and sample lookup 
+  fields (collision_system, sqrt_s_tev, dsid, process, generator, cross_section_pb) 
+  from the built-in table or --sample-table, unit declarations, and 
+  schema_json generated from the datasets actually written.
 
 Usage
 -----
@@ -409,9 +410,12 @@ class Belle2_Converter:
                 logger.info("  no truth branches found — no /truth tree "
                             "(real data or pre-truth ntuple)")
 
-            # Framework columns (sample provenance; inert for tokenization).
+            # Framework columns (sample provenance; inert for
+            # tokenization) + the generator event weight variable.
+            # generatorEventWeight is the opt-in generator weight
+            # (MC-only).
             fw_names = [c for c in ('__production__', '__experiment__',
-                                    '__eventType__', '__weight__',
+                                    '__eventType__', 'generatorEventWeight',
                                     '__run__','__event__')
                         if c in tree.keys()]
             if fw_names:
@@ -521,12 +525,22 @@ class Belle2_Converter:
         ce = f.require_group('common/event')
         cev = {'experiment_id': np.full(n_ev, EXPERIMENT_ID, dtype=np.int8),
                'is_simulation': np.full(n_ev, int(self.is_mc), dtype=np.int8)}
-        # Generator event weight (D): framework __weight__; per-event like
-        # the object arrays. Sums accumulate across all input files.
+        # Generator event weight: sourced from
+        # the generatorEventWeight variable (MC-only). Files without the
+        # branch (real data) fall back to 1.0 — the
+        # convention for unweighted samples. Sums accumulate
+        # across all input files.
         fw_in = data.get('__framework__', {})
-        if '__weight__' in fw_in and n_ev:
-            genw = np.nan_to_num(np.asarray(fw_in['__weight__'],
-                                            dtype=np.float32), nan=0.0)
+        if n_ev:
+            if 'generatorEventWeight' in fw_in:
+                genw = np.nan_to_num(
+                    np.asarray(fw_in['generatorEventWeight'],
+                               dtype=np.float32), nan=0.0)
+            else:
+                genw = np.ones(n_ev, dtype=np.float32)
+                logger.warning("  generatorEventWeight branch missing — "
+                               "genweight falls back to 1.0 (real data or "
+                               "pre-W1 ntuple)")
             cev['genweight'] = genw
             state['genw_sum'] += float(genw.sum())
             state['genw_sum2'] += float((genw ** 2).sum())
@@ -661,6 +675,17 @@ class Belle2_Converter:
         meta.attrs['process']          = sample.get('process', 'unknown')
         meta.attrs['generator']        = sample.get('generator', 'unknown')
         meta.attrs['cross_section_pb'] = float(sample.get('cross_section_pb', 0.0))
+        # Run-independent MC normalizes as a
+        # per-SAMPLE constant (cross section x generated count), never a
+        # per-event weight. n_generated = 0 means unknown (fill from the
+        # production record when known); per-event genweight stays flat
+        # for such samples by construction.
+        meta.attrs['n_generated'] = int(sample.get('n_generated', 0))
+        meta.attrs['normalization_note'] = (
+            'per-sample constants (cross_section_pb, n_generated) govern '
+            'absolute normalization of run-independent MC; genweight is '
+            'the per-event generator weight (flat here), NOT a sampling '
+            'weight')
 
         # Units
         meta.attrs['units_pt']     = 'GeV'
