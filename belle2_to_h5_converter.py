@@ -24,13 +24,14 @@ Schema
   common/photons   : pt, eta, phi, mask, n                (LAB)
   common/event     : experiment_id, is_simulation, genweight
 
-  belle2/tracks    : pCMS, thetaCMS, charge, drCMS, dzCMS, pValue, nCDCHits,
-                     pionIDNN, kaonIDNN, protonIDNN, electronIDNN, muonIDNN,
-                     cosToThrustOfEvent
-  belle2/photons   : ECMS, thetaCMS, pCMS, clusterTiming,
+  belle2/tracks    : pCMS, thetaCMS, phiCMS, charge, drCMS, dzCMS, pValue,
+                     nCDCHits, pionIDNN, kaonIDNN, protonIDNN, electronIDNN,
+                     muonIDNN, cosToThrustOfEvent
+  belle2/photons   : ECMS, thetaCMS, phiCMS, pCMS, clusterTiming,
                      beamBackgroundSuppression, fakePhotonSuppression,
                      cosToThrustOfEvent
-                     (pt/theta/phiCMS → /common only)
+                     (LAB pt/theta/d0/z0/phi → /common only; phiCMS here
+                      is the CMS-frame azimuth — see Frames & Units)
   belle2/ks0s      : M, pCMS, thetaCMS, phiCMS, cosToThrustOfEvent,
                      cosHelicityAngleMomentum, flightDistance,
                      flightDistanceErr, flightTime, flightTimeErr
@@ -68,10 +69,16 @@ Object Selection (steering-level cuts; the converter applies none)
 Frames & Units
 --------------
   /common uses the LAB frame to match the convention with ATLAS and cms: 
-  pt/d0/z0 are read from LAB ntuple branches, eta is computed as 
-  -ln(tan(theta/2)) from LAB theta, and phi is taken from
-  phiCMS (invariant under the longitudinal CMS→LAB boost). /belle2 uses 
-  the CM system frame.
+  pt/d0/z0/phi are read from LAB ntuple branches and eta is computed as 
+  -ln(tan(theta/2)) from LAB theta. /belle2 uses the CM system frame.
+  The azimuth is stored EXPLICITLY in both frames: 
+  /common/*-phi is the LAB azimuth about the detector z axis; 
+  /belle2/*-phiCMS is the azimuth about the e+e- collision axis. They are 
+  NOT interchangeable: the 83 mrad beam crossing angle tilts the CMS->LAB 
+  boost by ~33 mrad off detector z, shifting phi by ~10 mrad for 
+  relativistic tracks and more for soft Upsilon(4S) decay products. 
+  Inputs predating the LAB phi branch skip the common phi key with a 
+  warning (phiCMS under /belle2 remains available).
 
 Input format
 ------------
@@ -163,14 +170,14 @@ class Belle2_Converter:
         'pCMS', 'thetaCMS', 'phiCMS', 'charge',
         'drCMS', 'dzCMS', 'pValue', 'nCDCHits',
         # LAB-frame set for the /common layer:
-        'theta', 'pt', 'd0', 'z0',
+        'theta', 'pt', 'd0', 'z0', 'phi',
         'pionIDNN', 'kaonIDNN', 'protonIDNN', 'electronIDNN', 'muonIDNN',
         'cosToThrustOfEvent',
     ]
 
     PHOTON_VARS = [
         'ECMS', 'thetaCMS', 'phiCMS', 'pCMS',
-        'theta', 'pt',  # LAB-frame set for /common
+        'theta', 'pt', 'phi',  # LAB-frame set for /common
         'clusterTiming',
         'beamBackgroundSuppression',
         'fakePhotonSuppression',
@@ -218,7 +225,7 @@ class Belle2_Converter:
     _OBJECT_SPECS = [
         ('tracks',  'cand',  'TRACK_VARS',  'max_tracks'),
         ('photons', 'gamma', 'PHOTON_VARS', 'max_photons'),
-        ('ks0s',    'V0',    'V0_VARS',     'max_ks0s'),
+        ('ks0s',    'V0',    'KS0S_VARS',     'max_ks0s'),
         ('lams',    'Lam',   'LAM_VARS',    'max_lams'),
         ('kl0s',    'KL',    'KL0_VARS',    'max_kl0s'),
         ('jets',    'jet',   'JET_VARS',    'max_jets'),
@@ -226,14 +233,15 @@ class Belle2_Converter:
 
     # /common object mapping: cross-experiment contract keys in LAB frame. 
     # Values are ntuple variables of the same group, except eta,
-    # computed as -ln(tan(theta/2)) from the LAB theta branch. 
-    # phi = phiCMS is exact: phi is invariant under the longitudinal
-    # CMS->LAB boost. Only tracks/photons have common-layer keys; V0/Lam/KL
-    # live under /belle2 only.
+    # computed as -ln(tan(theta/2)) from the LAB theta branch.
+    # phi comes from the LAB phi branch, NOT from phiCMS: the crossing-
+    # angle tilt makes the two frames' azimuths differ (see Frames &
+    # Units); phiCMS is stored under /belle2. Only tracks/photons have
+    # common-layer keys; V0/Lam/KL live under /belle2 only.
     COMMON_OBJECT_MAP = {
-        'tracks':  {'pt': 'pt', 'eta': 'theta', 'phi': 'phiCMS',
+        'tracks':  {'pt': 'pt', 'eta': 'theta', 'phi': 'phi',
                     'd0': 'd0', 'z0': 'z0'},
-        'photons': {'pt': 'pt', 'eta': 'theta', 'phi': 'phiCMS'},
+        'photons': {'pt': 'pt', 'eta': 'theta', 'phi': 'phi'},
     }
 
     COMMON_FEED_VARS = {g: set(m.values())
@@ -403,7 +411,8 @@ class Belle2_Converter:
 
             # Framework columns (sample provenance; inert for tokenization).
             fw_names = [c for c in ('__production__', '__experiment__',
-                                    '__eventType__', '__weight__')
+                                    '__eventType__', '__weight__',
+                                    '__run__','__event__')
                         if c in tree.keys()]
             if fw_names:
                 fw = tree.arrays(fw_names, library='np')
