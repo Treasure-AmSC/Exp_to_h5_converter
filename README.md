@@ -88,3 +88,15 @@ thresholds of 10, 10 and 20 GeV. As before, an existing output file is overwritt
 These samples were produced with the earlier review converter. Its Tau
 PFNano output included PF candidates; the TTTo2L2Nu output had empty track arrays.
 
+
+## AC-LGAD simulation to H5
+
+Needs `pyarrow`, `numpy` and `h5py`. One row per channel becomes one `[events, channels]` array per quantity:
+
+```bash
+python aclgad_to_h5_converter.py -i data/batch_waveforms_Si_*.parquet -o aclgad.h5
+```
+
+Only the high-level columns are converted (peak voltage and current, time of arrival,
+time over threshold, and the truth); the waveforms are not. Inputs generated with the same
+random seed share the same hits, so split those by `aclgad/event/event_id`, not by row.
